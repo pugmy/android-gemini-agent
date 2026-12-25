@@ -111,7 +111,7 @@ class GeminiClient(private val context: Context) {
     
     companion object {
         private const val TAG = "GeminiClient"
-        private const val MODEL = "gemini-2.5-computer-use-preview-10-2025"
+        private const val MODEL = "gemini-2.5-flash"
         private const val API_URL = "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
     }
 
