@@ -6,113 +6,117 @@ import android.util.Base64
 import android.util.Log
 import com.gemini.agent.models.UIAction
 import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
-import com.google.gson.JsonObject
 import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
-import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 class GeminiClient(private val context: Context) {
-    
-    private val client = OkHttpClient()
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
     private val gson = Gson()
-    private val toolDefinition: JsonObject by lazy {
-        // Define the Computer Use tool functions as a JSON object
-        // This is a simplified version of the full Computer Use toolset for the Android agent
-        val clickAt = JsonObject().apply {
-            addProperty("name", "click_at")
-            addProperty("description", "Clicks at a specific coordinate on the screen. The x and y values are based on a 1000x1000 grid and are scaled to the screen dimensions.")
-            add("parameters", JsonObject().apply {
+
+    private val toolsArray: JsonArray by lazy {
+        fun makeTool(name: String, description: String, props: JsonObject, requiredList: List<String>): JsonObject {
+            val parameters = JsonObject().apply {
                 addProperty("type", "object")
-                add("properties", JsonObject().apply {
-                    add("x", JsonObject().apply { addProperty("type", "integer"); addProperty("description", "The x-coordinate (0-999) of the click position.") })
-                    add("y", JsonObject().apply { addProperty("type", "integer"); addProperty("description", "The y-coordinate (0-999) of the click position.") })
-                })
-                add("required", JsonArray().apply { add("x"); add("y") })
-            })
+                add("properties", props)
+                if (requiredList.isNotEmpty()) {
+                    add("required", JsonArray().apply { requiredList.forEach { add(it) } })
+                }
+            }
+            val functionObj = JsonObject().apply {
+                addProperty("name", name)
+                addProperty("description", description)
+                add("parameters", parameters)
+            }
+            return JsonObject().apply {
+                addProperty("type", "function")
+                add("function", functionObj)
+            }
         }
 
-        val typeTextAt = JsonObject().apply {
-            addProperty("name", "type_text_at")
-            addProperty("description", "Types text at a specific coordinate. x and y are based on a 1000x1000 grid.")
-            add("parameters", JsonObject().apply {
-                addProperty("type", "object")
-                add("properties", JsonObject().apply {
-                    add("x", JsonObject().apply { addProperty("type", "integer"); addProperty("description", "The x-coordinate (0-999) of the text field.") })
-                    add("y", JsonObject().apply { addProperty("type", "integer"); addProperty("description", "The y-coordinate (0-999) of the text field.") })
-                    add("text", JsonObject().apply { addProperty("type", "string"); addProperty("description", "The text to input into the field.") })
-                })
-                add("required", JsonArray().apply { add("x"); add("y"); add("text") })
-            })
-        }
+        val clickAt = makeTool(
+            "click_at",
+            "Clicks at a specific coordinate on the screen. The x and y values are based on a 1000x1000 grid (0-999).",
+            JsonObject().apply {
+                add("x", JsonObject().apply { addProperty("type", "integer"); addProperty("description", "x-coordinate (0-999)") })
+                add("y", JsonObject().apply { addProperty("type", "integer"); addProperty("description", "y-coordinate (0-999)") })
+            },
+            listOf("x", "y")
+        )
 
-        val scrollDocument = JsonObject().apply {
-            addProperty("name", "scroll_document")
-            addProperty("description", "Scrolls the entire screen or current view in a specified direction.")
-            add("parameters", JsonObject().apply {
-                addProperty("type", "object")
-                add("properties", JsonObject().apply {
-                    add("direction", JsonObject().apply { addProperty("type", "string"); addProperty("description", "The direction to scroll: 'up', 'down', 'left', or 'right'.") })
-                })
-                add("required", JsonArray().apply { add("direction") })
-            })
-        }
+        val typeTextAt = makeTool(
+            "type_text_at",
+            "Types text at a specific coordinate. x and y are based on a 1000x1000 grid (0-999).",
+            JsonObject().apply {
+                add("x", JsonObject().apply { addProperty("type", "integer"); addProperty("description", "x-coordinate (0-999)") })
+                add("y", JsonObject().apply { addProperty("type", "integer"); addProperty("description", "y-coordinate (0-999)") })
+                add("text", JsonObject().apply { addProperty("type", "string"); addProperty("description", "The text to input") })
+            },
+            listOf("x", "y", "text")
+        )
 
-        val goBack = JsonObject().apply {
-            addProperty("name", "go_back")
-            addProperty("description", "Navigates to the previous screen or page.")
-            add("parameters", JsonObject().apply { addProperty("type", "object"); add("properties", JsonObject()) })
-        }
+        val scrollDocument = makeTool(
+            "scroll_document",
+            "Scrolls the entire screen in a specified direction.",
+            JsonObject().apply {
+                add("direction", JsonObject().apply { addProperty("type", "string"); addProperty("description", "'up', 'down', 'left', or 'right'") })
+            },
+            listOf("direction")
+        )
 
-        val search = JsonObject().apply {
-            addProperty("name", "search")
-            addProperty("description", "Navigates to the default search engine's homepage. Useful for starting a new search task.")
-            add("parameters", JsonObject().apply { addProperty("type", "object"); add("properties", JsonObject()) })
-        }
+        val goBack = makeTool(
+            "go_back",
+            "Navigates to the previous screen or page.",
+            JsonObject(),
+            emptyList()
+        )
 
-        val navigate = JsonObject().apply {
-            addProperty("name", "navigate")
-            addProperty("description", "Navigates the browser directly to the specified URL.")
-            add("parameters", JsonObject().apply {
-                addProperty("type", "object")
-                add("properties", JsonObject().apply {
-                    add("url", JsonObject().apply { addProperty("type", "string"); addProperty("description", "The URL to navigate to.") })
-                })
-                add("required", JsonArray().apply { add("url") })
-            })
-        }
+        val search = makeTool(
+            "search",
+            "Navigates to the home screen to start a new task.",
+            JsonObject(),
+            emptyList()
+        )
 
-        // The final tools structure
-        JsonObject().apply {
-            add("tools", JsonArray().apply {
-                add(JsonObject().apply {
-                    add("functionDeclarations", JsonArray().apply {
-                        add(clickAt)
-                        add(typeTextAt)
-                        add(scrollDocument)
-                        add(goBack)
-                        add(search)
-                        add(navigate)
-                    })
-                })
-            })
+        val navigate = makeTool(
+            "navigate",
+            "Navigates the browser directly to the specified URL.",
+            JsonObject().apply {
+                add("url", JsonObject().apply { addProperty("type", "string"); addProperty("description", "The URL to navigate to") })
+            },
+            listOf("url")
+        )
+
+        JsonArray().apply {
+            add(clickAt)
+            add(typeTextAt)
+            add(scrollDocument)
+            add(goBack)
+            add(search)
+            add(navigate)
         }
     }
-    
+
     private fun getApiKey(): String {
         val prefs = context.getSharedPreferences("GeminiAgentPrefs", Context.MODE_PRIVATE)
-        return prefs.getString("gemini_api_key", "") ?: ""
+        return prefs.getString("gemini_api_key", "")?.trim() ?: ""
     }
-    
+
     companion object {
         private const val TAG = "GeminiClient"
-        private const val MODEL = "gemini-2.5-flash"
-        private const val API_URL = "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
+        private const val MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
+        private const val API_URL = "https://groq.com"
     }
 
     suspend fun getNextAction(task: String, screenshot: Bitmap, isFirstTurn: Boolean): UIAction? {
@@ -124,7 +128,6 @@ class GeminiClient(private val context: Context) {
                 if (!response.isSuccessful) {
                     val errorBody = response.body?.string() ?: "Unknown error"
                     Log.e(TAG, "API request failed: ${response.code} - $errorBody")
-                    // Return a special UIAction to indicate the error
                     return@withContext UIAction(
                         type = "error",
                         message = "API Error: ${response.code} - $errorBody"
@@ -136,7 +139,7 @@ class GeminiClient(private val context: Context) {
 
                 parseResponse(responseBody)
             } catch (e: Exception) {
-                Log.e(TAG, "Error calling Gemini API", e)
+                Log.e(TAG, "Error calling Groq API", e)
                 return@withContext UIAction(
                     type = "error",
                     message = "Client Error: ${e.message}"
@@ -147,35 +150,40 @@ class GeminiClient(private val context: Context) {
 
     private fun buildRequest(task: String, screenshot: Bitmap, isFirstTurn: Boolean): Request {
         val imageBase64 = bitmapToBase64(screenshot)
-        
+
         val prompt = if (isFirstTurn) {
-            "You are an Android automation agent. Execute this task: $task. Use the provided tools to interact with the screen."
+            "You are an Android automation agent. Execute this task: $task. Always use one of the provided tools to interact with the screen. Coordinates x and y must be integers from 0 to 999 based on a 1000x1000 grid. If the task is already finished, reply with plain text saying Done."
         } else {
-            "Continue the task. What's the next action? Use the provided tools to interact with the screen."
+            "Continue the task: $task. What is the next action? Use one of the provided tools. Coordinates x and y must be integers from 0 to 999. If the task is complete, reply with plain text saying Done."
+        }
+
+        val contentArray = JsonArray().apply {
+            add(JsonObject().apply {
+                addProperty("type", "text")
+                addProperty("text", prompt)
+            })
+            add(JsonObject().apply {
+                addProperty("type", "image_url")
+                add("image_url", JsonObject().apply {
+                    addProperty("url", "data:image/jpeg;base64,$imageBase64")
+                })
+            })
+        }
+
+        val messagesArray = JsonArray().apply {
+            add(JsonObject().apply {
+                addProperty("role", "user")
+                add("content", contentArray)
+            })
         }
 
         val requestBody = JsonObject().apply {
-            add("contents", gson.toJsonTree(listOf(
-                mapOf(
-                    "role" to "user",
-                    "parts" to listOf(
-                        mapOf("text" to prompt),
-                        mapOf(
-                            "inline_data" to mapOf(
-                                "mime_type" to "image/png",
-                                "data" to imageBase64
-                            )
-                        )
-                    )
-                )
-            )))
-            
-            add("generationConfig", JsonObject().apply {
-                addProperty("temperature", 0.1)
-                addProperty("maxOutputTokens", 1000)
-            })
-            // Add the tool definition to the request
-            add("tools", toolDefinition.getAsJsonArray("tools"))
+            addProperty("model", MODEL)
+            add("messages", messagesArray)
+            add("tools", toolsArray)
+            addProperty("tool_choice", "auto")
+            addProperty("temperature", 0.1)
+            addProperty("max_tokens", 1000)
         }
 
         val body = requestBody.toString()
@@ -183,7 +191,9 @@ class GeminiClient(private val context: Context) {
 
         val apiKey = getApiKey()
         return Request.Builder()
-            .url("$API_URL?key=$apiKey")
+            .url(API_URL)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("Content-Type", "application/json")
             .post(body)
             .build()
     }
@@ -193,42 +203,42 @@ class GeminiClient(private val context: Context) {
 
         try {
             val jsonResponse = gson.fromJson(responseBody, JsonObject::class.java)
-            val candidates = jsonResponse.getAsJsonArray("candidates")
-            if (candidates == null || candidates.size() == 0) {
-                Log.e(TAG, "No candidates in response")
+            val choices = jsonResponse.getAsJsonArray("choices")
+            if (choices == null || choices.size() == 0) {
+                Log.e(TAG, "No choices in response")
                 return null
             }
 
-            val content = candidates[0].asJsonObject.getAsJsonObject("content")
-            val functionCalls = content.getAsJsonArray("functionCalls")
+            val message = choices[0].asJsonObject.getAsJsonObject("message")
+            val toolCalls = message.getAsJsonArray("tool_calls")
 
-            if (functionCalls == null || functionCalls.size() == 0) {
-                // Check for a text response, which indicates the task is complete or model has a message
-                val parts = content.getAsJsonArray("parts")
-                val text = parts?.get(0)?.asJsonObject?.get("text")?.asString
-                
+            if (toolCalls == null || toolCalls.size() == 0) {
+                val text = if (message.has("content") && !message.get("content").isJsonNull) {
+                    message.get("content").asString
+                } else null
+
                 if (text != null) {
                     Log.d(TAG, "Model response (text): $text")
-                    // If the model provides a text response, it likely means the task is complete
                     return UIAction(
-                        type = "wait", // Use wait as a safe default action
+                        type = "wait",
                         duration = 500,
                         isComplete = true,
                         message = text
                     )
                 }
-                
-                Log.e(TAG, "No function calls or text in response")
+
+                Log.e(TAG, "No tool calls or text in response")
                 return createDefaultAction()
             }
 
-            val firstCall = functionCalls[0].asJsonObject
-            val functionName = firstCall.get("name").asString
-            val args = firstCall.getAsJsonObject("args")
-            
+            val firstCall = toolCalls[0].asJsonObject
+            val functionObj = firstCall.getAsJsonObject("function")
+            val functionName = functionObj.get("name").asString
+            val argsString = functionObj.get("arguments").asString
+            val args = gson.fromJson(argsString, JsonObject::class.java)
+
             Log.d(TAG, "Model response (function): $functionName with args: $args")
 
-            // Map the official function call to the internal UIAction model
             return when (functionName) {
                 "click_at" -> UIAction(
                     type = "tap",
@@ -238,46 +248,3 @@ class GeminiClient(private val context: Context) {
                 "type_text_at" -> UIAction(
                     type = "type",
                     x = denormalizeCoord(args.get("x")?.asInt ?: 0, 1080),
-                    y = denormalizeCoord(args.get("y")?.asInt ?: 0, 2400),
-                    text = args.get("text")?.asString
-                )
-                "scroll_document" -> UIAction(
-                    type = "scroll",
-                    direction = args.get("direction")?.asString
-                )
-                "go_back" -> UIAction(type = "back")
-                "search" -> UIAction(type = "home") // Map 'search' to 'home' for simplicity in this agent
-                "navigate" -> UIAction(
-                    type = "navigate",
-                    text = args.get("url")?.asString // Use 'text' field to pass the URL
-                )
-                else -> {
-                    Log.e(TAG, "Unknown function call: $functionName")
-                    createDefaultAction()
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error parsing response", e)
-            return createDefaultAction()
-        }
-    }
-
-    private fun denormalizeCoord(normalized: Int, screenDimension: Int): Int {
-        return (normalized * screenDimension) / 1000
-    }
-
-    private fun bitmapToBase64(bitmap: Bitmap): String {
-        val outputStream = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.PNG, 80, outputStream)
-        val byteArray = outputStream.toByteArray()
-        return Base64.encodeToString(byteArray, Base64.NO_WRAP)
-    }
-
-    private fun createDefaultAction(): UIAction {
-        return UIAction(
-            type = "wait",
-            duration = 2000,
-            message = "Waiting..."
-        )
-    }
-}
