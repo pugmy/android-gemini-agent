@@ -50,6 +50,13 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        // Registered for the whole activity lifetime: the agent works while this screen is in the background
+        val intentFilter = IntentFilter().apply {
+            addAction(GeminiAgentService.ACTION_UPDATE_LOG)
+            addAction(GeminiAgentService.ACTION_AGENT_STATUS)
+        }
+        ContextCompat.registerReceiver(this, receiver, intentFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+
         setupUI()
         checkApiKey()
         updateAccessibilityStatus()
@@ -58,15 +65,10 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateAccessibilityStatus()
-        val intentFilter = IntentFilter().apply {
-            addAction(GeminiAgentService.ACTION_UPDATE_LOG)
-            addAction(GeminiAgentService.ACTION_AGENT_STATUS)
-        }
-        ContextCompat.registerReceiver(this, receiver, intentFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    override fun onPause() {
-        super.onPause()
+    override fun onDestroy() {
+        super.onDestroy()
         unregisterReceiver(receiver)
     }
 

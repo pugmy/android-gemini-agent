@@ -181,7 +181,7 @@ class GeminiAgentService : AccessibilityService() {
                     break
                 }
 
-                sendLog("Action: ${action.type}")
+                sendLog("Action: ${action.type} ${action.message.orEmpty()}")
 
                 // Execute action
                 val success = executeAction(action)
@@ -220,6 +220,7 @@ class GeminiAgentService : AccessibilityService() {
                         screenshot.hardwareBuffer,
                         screenshot.colorSpace
                     )
+                    screenshot.hardwareBuffer.close()
                     continuation.resume(bitmap, null)
                 }
 

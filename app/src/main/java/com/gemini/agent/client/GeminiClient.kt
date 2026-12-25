@@ -48,7 +48,7 @@ class GeminiClient(private val context: Context) {
                     Log.e(TAG, "API failed: ${response.code} - $bodyStr")
                     return@withContext UIAction(type = "error", message = "API Error: ${response.code} - $bodyStr")
                 }
-                parseResponse(bodyStr)
+                parseResponse(bodyStr, screenshot.width, screenshot.height)
             } catch (e: Exception) {
                 Log.e(TAG, "API exception", e)
                 UIAction(type = "error", message = "Client Error: ${e.message}")
@@ -91,11 +91,16 @@ class GeminiClient(private val context: Context) {
             .build()
     }
 
-    private fun parseResponse(responseBody: String?): UIAction? {
-        if (responseBody.isNullOrEmpty()) return null
+    private fun parseResponse(responseBody: String, width: Int, height: Int): UIAction? {
+        // A 200 reply can still be a web page or an error object, so report it instead of waiting silently
+        val msg = try {
+            gson.fromJson(responseBody, JsonObject::class.java)
+                .getAsJsonArray("choices").get(0).asJsonObject.getAsJsonObject("message")
+        } catch (e: Exception) {
+            null
+        } ?: return UIAction(type = "error", message = "Unexpected API response: ${responseBody.take(200)}")
+
         return try {
-            val json = gson.fromJson(responseBody, JsonObject::class.java)
-            val msg = json.getAsJsonArray("choices")?.get(0)?.asJsonObject?.getAsJsonObject("message") ?: return null
             val rawText = if (msg.has("content") && !msg.get("content").isJsonNull) msg.get("content").asString else return defaultAction()
 
             Log.d(TAG, "AI Output: $rawText")
@@ -107,8 +112,8 @@ class GeminiClient(private val context: Context) {
 
             val obj = gson.fromJson(rawText.substring(start, end + 1), JsonObject::class.java)
             when (obj.get("action")?.asString?.lowercase()) {
-                "tap", "click" -> UIAction(type = "tap", x = scale(obj.get("x")?.asInt ?: 500, 1080), y = scale(obj.get("y")?.asInt ?: 500, 2400))
-                "type" -> UIAction(type = "type", x = scale(obj.get("x")?.asInt ?: 500, 1080), y = scale(obj.get("y")?.asInt ?: 500, 2400), text = obj.get("text")?.asString)
+                "tap", "click" -> UIAction(type = "tap", x = scale(obj.get("x")?.asInt ?: 500, width), y = scale(obj.get("y")?.asInt ?: 500, height))
+                "type" -> UIAction(type = "type", x = scale(obj.get("x")?.asInt ?: 500, width), y = scale(obj.get("y")?.asInt ?: 500, height), text = obj.get("text")?.asString)
                 "scroll" -> UIAction(type = "scroll", direction = obj.get("direction")?.asString ?: "down")
                 "back" -> UIAction(type = "back")
                 "home" -> UIAction(type = "home")
